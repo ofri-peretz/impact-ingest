@@ -16,6 +16,7 @@ import { ingestAttention } from "./devto-attention.js";
 import { ingestDevtoWarehouse } from "./devto-warehouse.js";
 import { supabaseAdmin, type Tables } from "./_supabase-admin.js";
 import { collectPaginated, parseRuleCounts } from "./paginate.js";
+import { fetchGitHubSearchCount } from "./github-search.js";
 import {
   computeNpmDailyRows,
   latestCollectedDay,
@@ -164,21 +165,6 @@ async function ghHeaders(): Promise<Record<string, string>> {
     h.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
   return h;
 }
-
-// GitHub Search count for a query (e.g. PRs authored by Ofri on others' repos).
-async function fetchGitHubSearchCount(q: string): Promise<number | null> {
-  const r = await fetch(
-    `https://api.github.com/search/issues?q=${encodeURIComponent(q)}&per_page=1`,
-    { headers: await ghHeaders() },
-  );
-  if (!r.ok) {
-    console.error(`[github-search] "${q}" → ${r.status}`);
-    return null;
-  }
-  const d = (await r.json()) as { total_count?: number };
-  return d.total_count ?? 0;
-}
-
 
 // Cumulative release count across a repo (paginates until exhausted).
 async function fetchGitHubReleaseCount(
@@ -1210,7 +1196,7 @@ async function main(): Promise<void> {
         ingest_run_id: runId,
       });
       console.log(`[github] external_prs_merged=${externalPRs}`);
-    }
+    } else degraded.push("github external_prs_merged");
 
     const externalIssues = await fetchGitHubSearchCount(
       `is:issue author:${GITHUB_REPO_OWNER} -user:${GITHUB_REPO_OWNER}`,
@@ -1225,7 +1211,7 @@ async function main(): Promise<void> {
         ingest_run_id: runId,
       });
       console.log(`[github] external_issues_opened=${externalIssues}`);
-    }
+    } else degraded.push("github external_issues_opened");
 
     const allPRs = await fetchGitHubSearchCount(
       `is:pr is:merged author:${GITHUB_REPO_OWNER}`,
@@ -1240,7 +1226,7 @@ async function main(): Promise<void> {
         ingest_run_id: runId,
       });
       console.log(`[github] prs_merged_total=${allPRs}`);
-    }
+    } else degraded.push("github prs_merged_total");
 
     const releases = await fetchGitHubReleaseCount(
       GITHUB_REPO_OWNER,
@@ -1764,13 +1750,18 @@ async function main(): Promise<void> {
         ].includes(p.name),
       );
       for (const p of configPlugins) {
-        let total = 0;
+        let total: number | null = 0;
         for (const q of CONFIG_QUERIES) {
           await sleep(600);
           const count = await fetchGitHubSearchCount(
             `"${p.name}" filename:${q.filename}`,
           );
-          total += count ?? 0;
+          total = count === null || total === null ? null : total + count;
+        }
+        // A sum with a missing term is not a lower count, it is unknown.
+        if (total === null) {
+          degraded.push(`github config mentions ${p.name}`);
+          continue;
         }
         const { error: cfgErr } = await supabaseAdmin
           .from("metric_snapshots")
