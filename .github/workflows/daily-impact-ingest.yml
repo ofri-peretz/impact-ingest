@@ -39,6 +39,10 @@ permissions:
   contents: read
   # Required so the on-failure step can open / comment on a ci-failure issue.
   issues: write
+  # Required by the PR searches (prs_merged_total, external_prs_merged): without
+  # it GitHub's search API silently drops every PR and answers 200 with
+  # total_count 0. Probed 2026-12-20: 0 without, 5021 with.
+  pull-requests: read
 
 jobs:
   ingest:

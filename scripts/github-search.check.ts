@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 /**
  * npx tsx scripts/github-search.check.ts   (CI runs it as `npm run check`)
  *
@@ -53,6 +54,10 @@ try {
     const got = await countWith(status, body, token);
     assert.equal(got, null, `${name}: expected unknown (null), got ${got}`);
   }
+  // A clean 200 with total_count 0 is what GitHub returns when the Actions
+  // token lacks pull-requests:read, so it cannot be caught at parse time.
+  const wf = readFileSync(new URL("../.github/workflows/daily-impact-ingest.yml", import.meta.url), "utf8");
+  assert.match(wf, /^\s+pull-requests:\s*read\b/m, "daily-impact-ingest.yml must grant pull-requests: read, or PR searches answer 0");
   console.log("✓ github search: failed, incomplete or unauthenticated → unknown, never 0");
 } finally {
   globalThis.fetch = realFetch;
