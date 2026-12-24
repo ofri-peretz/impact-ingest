@@ -266,6 +266,13 @@ console.log("daily-ingest.check ✓ npm per-day contract holds");
   // An empty ecosystem is a legitimate zero, not a failure.
   assert.deepEqual(parseRuleCounts(doc(0, []))?.totalRules, 0);
 
+  // An unpublished plugin is listed but not in the headline (2026-12: 673 vs 677).
+  const unpublished = { name: "c", rules: 4, published: false };
+  const mixed = parseRuleCounts(doc(5, [{ name: "a", rules: 5, published: true }, unpublished]));
+  assert.equal(mixed?.totalRules, 5, "an unpublished plugin does not contradict the headline");
+  assert.equal(mixed?.byPlugin.has("c"), false, "and is not reported");
+  assert.equal(parseRuleCounts(doc(9, [{ name: "a", rules: 5 }, unpublished])), null, "a headline that does count it is still rejected");
+
   console.log("✓ parseRuleCounts: a headline must agree with its own rows");
 }
 

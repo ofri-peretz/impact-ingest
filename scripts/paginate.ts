@@ -59,18 +59,22 @@ export function parseRuleCounts(doc: unknown): {
 } | null {
   const d = doc as {
     totalRules?: unknown;
-    plugins?: { name?: unknown; rules?: unknown }[];
+    plugins?: { name?: unknown; rules?: unknown; published?: unknown }[];
   } | null;
   if (!d || typeof d.totalRules !== "number" || !Array.isArray(d.plugins)) {
     return null;
   }
   const byPlugin = new Map<string, number>();
-  for (const entry of d.plugins) {
+  // The headline counts published plugins only; an unpublished one is still
+  // listed, with `published: false`. Summing it too rejected a healthy
+  // document every day once eslint-plugin-cli-floor was listed.
+  const published = d.plugins.filter((p) => p?.published !== false);
+  for (const entry of published) {
     if (typeof entry?.name === "string" && typeof entry?.rules === "number") {
       byPlugin.set(entry.name, entry.rules);
     }
   }
-  if (byPlugin.size !== d.plugins.length) return null;
+  if (byPlugin.size !== published.length) return null;
   const summed = [...byPlugin.values()].reduce((a, b) => a + b, 0);
   if (summed !== d.totalRules) return null;
   return { totalRules: d.totalRules, byPlugin };

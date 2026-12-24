@@ -1,6 +1,6 @@
 /** npx tsx scripts/devto-attention.check.ts — feature parser, program names, staff flattening, event rules. Pure. */
 import assert from "node:assert/strict";
-import { parseFeatures, programOf, referrerEvents, staffIn, starEvents } from "./devto-attention.js";
+import { parseFeatures, programOf, referrerEvents, resolvedFeatures, staffIn, starEvents } from "./devto-attention.js";
 
 assert.equal(programOf("Top 7 Featured DEV Posts of the Week"), "top7");
 assert.equal(programOf("💎 Community Gems: this week's picks"), "gems");
@@ -16,6 +16,13 @@ assert.deepEqual(parseFeatures(body), [
   { username: "nfrankel", slug: "thoughts-on-object-creation-1cgi" },
 ]);
 assert.deepEqual(parseFeatures("no links here"), []);
+
+const f = (article_id: number, featured_slug: string, featured_article_id: number | null) => ({ article_id, featured_username: "u", featured_slug, featured_article_id });
+assert.equal(resolvedFeatures([], 1).complete, false, "a new post is read");
+assert.equal(resolvedFeatures([f(1, "a", 9), f(2, "b", null)], 1).complete, true, "a resolved post is not read again");
+const half = resolvedFeatures([f(1, "a", 9), f(1, "b", null)], 1);
+assert.equal(half.complete, false, "an unresolved name is retried");
+assert.deepEqual([...half.resolved], ["u/a"]);
 
 const tree: any[] = [
   { id_code: "a", created_at: "2026-09-01T11:00:00Z", user: { username: "x" }, children: [{ id_code: "b", created_at: "2026-09-02T09:00:00Z", user: { username: "jess" } }] },

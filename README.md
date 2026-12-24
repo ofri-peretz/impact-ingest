@@ -49,6 +49,10 @@ npm install && npm run catalog:dry
 
 ## Running it
 
+The workflow ticks hourly, and `scripts/should-ingest.ts` lets a tick run the ingest when npm has a
+day we have not stored (npm usually publishes yesterday around 10:30–12:30 UTC), or from 18:00 UTC if
+nothing ran that day. A manual dispatch always runs.
+
 The schedule and manual dispatch are the only triggers, and GitHub restricts both to accounts
 with write access — so the secrets are reachable only by maintainers. There is no
 `pull_request_target` here and there never should be: a fork PR must not be able to read them.
@@ -81,6 +85,7 @@ An unattended failure opens a `ci-failure` issue rather than dying quietly.
 ## Layout
 
 ```
+scripts/should-ingest.ts         the hourly gate: is there anything new?
 scripts/daily-ingest.ts          the job — collectors, upserts, ratchet refresh
 scripts/plugin-catalog.ts        which packages count, and why (runnable on its own)
 scripts/backfill-npm-alltime.ts  lifetime downloads per package
