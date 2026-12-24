@@ -70,6 +70,16 @@ export function parseFeatures(body: string): { username: string; slug: string }[
   return out;
 }
 
+/** What is already stored for a feature post, and whether nothing in it is left to resolve. */
+export function resolvedFeatures(
+  rows: { article_id: number; featured_username: string; featured_slug: string; featured_article_id: number | null }[],
+  articleId: number,
+): { complete: boolean; resolved: Set<string> } {
+  const mine = rows.filter((r) => r.article_id === articleId);
+  const done = mine.filter((r) => r.featured_article_id !== null);
+  return { complete: mine.length > 0 && done.length === mine.length, resolved: new Set(done.map((r) => `${r.featured_username}/${r.featured_slug}`)) };
+}
+
 export interface Comment { id_code: string; created_at: string; user?: { username?: string }; children?: Comment[] }
 /** Flatten a comment tree to the comments left by staff. */
 export function staffIn(tree: Comment[], staff: Set<string>): { id: string; staff: string; at: string }[] {
@@ -139,12 +149,22 @@ export async function ingestStaffPosts(today: string, runId: string | null): Pro
     if (error) throw new Error(`devto_staff_posts: ${error.message}`);
     n += rows.length;
     // Feature posts name people; read the body and resolve each named post.
-    for (const a of posts.filter((p) => programOf(p.title))) {
+    // Only once: the names in a published post do not change, and re-resolving
+    // all of them daily was a third of the whole ingest's run time.
+    // ponytail: a name added to a post after we resolved it is missed; compare edited_at if that matters.
+    const features = posts.filter((p) => programOf(p.title));
+    const { data: stored, error: se } = await db.from("devto_features")
+      .select("article_id,featured_username,featured_slug,featured_article_id").in("article_id", features.map((a) => a.id));
+    if (se) throw new Error(`devto_features select: ${se.message}`);
+    for (const a of features) {
+      const { complete, resolved } = resolvedFeatures(stored ?? [], a.id);
+      if (complete) continue;
       const full = await get<Article>(`/articles/${a.id}`);
       await sleep(PACE_MS);
       const named = parseFeatures(full?.body_markdown ?? "");
       if (named.length === 0) { console.log(`[attention] ${a.id} ${programOf(a.title)}: no named posts (format change?)`); continue; }
       for (const f of named) {
+        if (resolved.has(`${f.username}/${f.slug}`)) continue;
         const art = await get<Article>(`/articles/${f.username}/${f.slug}`).catch(() => null);
         await sleep(PACE_MS);
         const { error: fe } = await db.from("devto_features").upsert({

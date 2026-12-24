@@ -23,7 +23,10 @@ name: Daily Impact Ingest
 
 on:
   schedule:
-    - cron: "0 5 * * *" # 05:00 UTC daily
+    # Hourly; the gate step lets about one tick a day through, right after npm
+    # publishes yesterday's downloads. Off the hour, where GitHub is less busy.
+    # Not limited to npm's usual window: GitHub starts crons 2-18 h late.
+    - cron: "17 * * * *"
   workflow_dispatch:
     inputs:
       npm_backfill_days:
@@ -65,7 +68,17 @@ jobs:
       # (@emnapi/core@1.10.0 etc.), which makes ci fail. `npm install`
       # drift-corrects on the runner; deterministic enough for this job.
       - run: npm install --no-audit --no-fund --include=optional
+      # A manual dispatch always runs; its gate output stays empty.
+      - name: Is there anything new to ingest?
+        id: gate
+        if: github.event_name == 'schedule'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: npm run should-ingest
+
       - name: Run daily ingest
+        if: steps.gate.outputs.run != 'false'
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -92,6 +105,7 @@ jobs:
       # packages, not the drift-prone running counter. Non-fatal under npm
       # 429s (skips windows; the monotonic ratchet floors the cumulative).
       - name: Refresh all-time npm downloads
+        if: steps.gate.outputs.run != 'false'
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -104,7 +118,7 @@ jobs:
       # set as of this PR — see PR description). Non-fatal: a missed
       # invalidation just falls back to the 12h TTL, same as today.
       - name: Invalidate blog cache
-        if: success()
+        if: steps.gate.outputs.run != 'false'
         env:
           REVALIDATE_SECRET: ${{ secrets.REVALIDATE_SECRET }}
         run: |
@@ -138,6 +152,8 @@ jobs:
               state: 'open', labels: 'ci-failure',
             });
             const hit = existing.find(i => i.title === title);
+            // Hourly ticks retry a broken run; say so once a day, not 24 times.
+            if (hit && hit.updated_at.slice(0, 10) === new Date().toISOString().slice(0, 10)) return;
             if (hit) {
               await github.rest.issues.createComment({
                 owner: context.repo.owner, repo: context.repo.repo,

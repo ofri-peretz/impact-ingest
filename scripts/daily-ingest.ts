@@ -1683,7 +1683,7 @@ async function main(): Promise<void> {
             .sort((a, b) => (b.value ?? 0) - (a.value ?? 0))
             .slice(0, 3)
             .map(
-              (r) => `${r.dimension?.split("eslint-plugin-")[1]}=${r.value}%`,
+              (r) => `${r.dimension}=${r.value}%`,
             )
             .join(", ");
           console.log(
