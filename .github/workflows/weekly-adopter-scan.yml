@@ -2,13 +2,15 @@
 name: Weekly Adopter Scan
 
 # Which public GitHub repos use our packages (scripts/adopters.ts). Weekly:
-# code search allows 10 requests a minute and ~140 queries take ~17 minutes,
-# and GitHub's index lags by days, so daily would add load and no signal.
+# code search allows 10 requests a minute and throttles beyond that, and
+# GitHub's index lags by days, so daily would add load and no signal.
+# Monday and Tuesday continue Sunday's scan: packages already read since Sunday
+# are skipped, so with nothing left they end in a minute.
 # Writes plugin_adopters, plugin_dependents and the github-adopters snapshot.
 
 on:
   schedule:
-    - cron: "0 6 * * 0" # Sundays 06:00 UTC
+    - cron: "0 6 * * 0-2" # Sunday 06:00 UTC, then two follow-ups
   workflow_dispatch:
 
 concurrency:
@@ -23,11 +25,9 @@ jobs:
   scan:
     name: Scan adopters
     runs-on: ubuntu-latest
-    # Runs took 44 and 70 min with 429 waits. With 46 packages (~140 queries)
-    # a throttled week hit 120 min before the second pass started, twice
-    # (2026-10-25, 2026-11-01). Per-package rows are written as the scan goes,
-    # so the cost of a timeout is the ecosystem total. Weekly and free on a
-    # public repo: give it most of the 360-min ceiling rather than lose a week.
+    # A throttled scan of 81 packages (243 queries) can outlast even the 360-min
+    # ceiling. Rows are written per package, so the next run of the cycle
+    # continues where a timeout stopped.
     timeout-minutes: 330
     steps:
       - uses: actions/checkout@v6

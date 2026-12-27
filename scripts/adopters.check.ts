@@ -7,6 +7,7 @@
  */
 import assert from "node:assert/strict";
 
+import { cycleStart, cycleTotal, packagesLeft, retryWaitMs } from "./adopter-cycle.js";
 import {
   declaresDependency,
   isExternalActive,
@@ -46,4 +47,56 @@ import {
   assert.equal(strongerVia("package.json", "eslint.config"), "eslint.config");
   assert.equal(strongerVia("eslint.config", "package.json"), "eslint.config");
   console.log("✓ counts exclude forks, archived and self-owned repos");
+}
+
+// GitHub's own wait is honoured in full: 736 s was cut to 600 and retried
+// inside the penalty (#27). Without one, wait for the reset, 60 to 90 s.
+{
+  assert.equal(retryWaitMs("736", null, 0), 736_000);
+  assert.equal(retryWaitMs("30", null, 0), 30_000);
+  assert.equal(retryWaitMs(null, null, 0), 60_000);
+  assert.equal(retryWaitMs(null, "75", 0), 75_000);
+  assert.equal(retryWaitMs(null, "3600", 0), 90_000);
+  console.log("✓ rate limit: retry-after is waited out in full");
+}
+
+// One cycle is Sunday to Saturday (UTC). 2026-12-13 was a Sunday.
+{
+  assert.equal(cycleStart("2026-12-13"), "2026-12-13");
+  assert.equal(cycleStart("2026-12-15"), "2026-12-13");
+  assert.equal(cycleStart("2026-12-19"), "2026-12-13");
+  assert.equal(cycleStart("2026-12-20"), "2026-12-20");
+  assert.equal(cycleStart("2027-01-01"), "2026-12-27");
+
+  const cycle = "2026-12-13";
+  const a = { id: 1, name: "a" };
+  const b = { id: 2, name: "b" };
+  const lastWeek = { plugin_id: 2, observed_on: "2026-12-12" };
+  // `a` had 0 adopters: its row alone says it was read.
+  const aDone = { plugin_id: 1, observed_on: "2026-12-13" };
+  const bDone = { plugin_id: 2, observed_on: "2026-12-14" };
+  assert.deepEqual(packagesLeft([a, b], [lastWeek], cycle), [a, b], "a new cycle reads everything");
+  assert.deepEqual(packagesLeft([a, b], [aDone, lastWeek], cycle), [b], "a rerun reads the rest");
+  assert.deepEqual(packagesLeft([a, b], [aDone, bDone], cycle), []);
+
+  const row = {
+    plugin_name: "a",
+    repo_full_name: "acme/app",
+    is_fork: false,
+    is_archived: false,
+    last_seen: "2026-12-13",
+  };
+  const rows = [
+    row,
+    { ...row, plugin_name: "b", last_seen: "2026-12-14" }, // same repo, a later run
+    { ...row, plugin_name: "b", repo_full_name: "acme/api", last_seen: "2026-12-14" },
+    { ...row, repo_full_name: "acme/fork", is_fork: true },
+    { ...row, repo_full_name: "acme/old", is_archived: true },
+    { ...row, repo_full_name: "Ofri-Peretz/eslint" },
+    { ...row, repo_full_name: "acme/gone", last_seen: "2026-12-12" }, // last cycle
+    { ...row, repo_full_name: "acme/other", plugin_name: "untracked" },
+  ];
+  assert.equal(cycleTotal([a, b], [aDone, bDone], rows, cycle), 2);
+  assert.equal(cycleTotal([a, b], [aDone, lastWeek], rows, cycle), null, "no total while one is unread");
+  console.log("✓ adopters: a rerun continues the cycle");
 }
