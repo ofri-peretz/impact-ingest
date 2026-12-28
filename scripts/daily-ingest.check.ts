@@ -34,7 +34,11 @@ import {
   trailingIdenticalDays,
   type NpmRangeDay,
 } from "./npm-daily.js";
-import { parseNpmRangeBody, planNpmRangeRequests } from "./npm-range.js";
+import {
+  parseNpmRangeBody,
+  planNpmRangeRequests,
+  unreadTracked,
+} from "./npm-range.js";
 
 const DAY_MS = 86_400_000;
 const isoDay = (t: number): string => new Date(t).toISOString().slice(0, 10);
@@ -572,6 +576,39 @@ console.log("daily-ingest.check ✓ npm per-day contract holds");
     "a package npm did not answer for must make the run partial",
   );
   console.log("✓ npm range: bulk plan, both response shapes, unread packages degrade the run");
+}
+
+// ── A daily total missing a package is not written ───────────────────────────
+// The total is written once, on npm's newest day. Summed without an unread
+// package it was too low, looked like any other day, and was never corrected.
+{
+  const tracked = ["eslint-plugin-pg", "burgee"];
+  assert.deepEqual(
+    unreadTracked(tracked, ["burgee", "eslint"]),
+    ["burgee"],
+    "an unread tracked package blocks the total, and is named",
+  );
+  assert.deepEqual(
+    unreadTracked(tracked, ["eslint"]),
+    [],
+    "the reference package is not in the total, so losing it blocks nothing",
+  );
+  assert.deepEqual(unreadTracked(tracked, []), [], "everything read: written");
+
+  // Wiring: the ingest consults it, and the write sits behind the answer.
+  const here = dirname(fileURLToPath(import.meta.url));
+  const ingest = readFileSync(join(here, "daily-ingest.ts"), "utf-8");
+  assert.match(
+    ingest,
+    /const unread = unreadTracked\([^;]*npm\.failed,?\s*\);/,
+    "the ingest must ask which tracked packages npm left unread",
+  );
+  assert.match(
+    ingest,
+    /if \(unread\.length > 0\) \{[\s\S]{0,250}\} else if \(latestNpmDay !== null\) \{[\s\S]{0,200}daily_npm_downloads: dailySum/,
+    "the daily total must be written only when no tracked package is unread",
+  );
+  console.log("✓ daily total: skipped when a package is unread");
 }
 
 // ── A quiet package keeps its real zero days ─────────────────────────────────

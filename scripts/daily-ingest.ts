@@ -23,7 +23,7 @@ import {
   npmGapDays,
   trailingIdenticalDays,
 } from "./npm-daily.js";
-import { fetchNpmRanges } from "./npm-range.js";
+import { fetchNpmRanges, unreadTracked } from "./npm-range.js";
 import {
   trackedPackages,
   fetchCatalog,
@@ -1530,7 +1530,19 @@ async function main(): Promise<void> {
     // means this touches only this column — the run-date row above keeps
     // everything it just wrote, and a day npm has not reported simply has no
     // number rather than a repeat of the last one it did.
-    if (latestNpmDay !== null) {
+    //
+    // Nor is a total written when a tracked package went unread: it would be
+    // too low, and once npm moves on no later run corrects it. The run is
+    // already `partial` for the unread package.
+    const unread = unreadTracked(
+      (plugins as PluginRow[]).map((p) => p.name),
+      npm.failed,
+    );
+    if (unread.length > 0) {
+      console.error(
+        `::warning::[npm] daily total not written: it would be too low without ${unread.join(", ")}`,
+      );
+    } else if (latestNpmDay !== null) {
       const { error: dErr } = await supabaseAdmin
         .from("ecosystem_daily_metrics")
         .upsert(
