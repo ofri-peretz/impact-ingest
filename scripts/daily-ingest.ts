@@ -31,6 +31,11 @@ import {
   IGNORED_PACKAGES,
 } from "./plugin-catalog.js";
 import {
+  codecovGaps,
+  coverageColumns,
+  type CodecovTotals,
+} from "./codecov.js";
+import {
   STARRED_REPOS,
   REPO_STARS_SOURCE,
   REPO_STARS_KIND,
@@ -486,15 +491,6 @@ interface CodecovComponent {
   coverage: number;
 }
 
-interface CodecovTotals {
-  coverage?: number;
-  files?: number;
-  lines?: number;
-  hits?: number;
-  misses?: number;
-  partials?: number;
-}
-
 interface CodecovRepo {
   totals?: CodecovTotals;
 }
@@ -504,14 +500,15 @@ interface CodecovReport {
 }
 
 // Codecov public-repo API requires no auth. Returns per-component (per-plugin)
-// coverage % and repo-level totals.
-async function fetchCodecovComponents(): Promise<CodecovComponent[]> {
+// coverage % and repo-level totals. null means the read failed; [] means
+// Codecov answered and has no components.
+async function fetchCodecovComponents(): Promise<CodecovComponent[] | null> {
   const r = await fetch(
     `https://codecov.io/api/v2/github/${GITHUB_REPO_OWNER}/repos/${GITHUB_REPO_NAME}/components/`,
   );
   if (!r.ok) {
     console.error(`[codecov] components → ${r.status}`);
-    return [];
+    return null;
   }
   return (await r.json()) as CodecovComponent[];
 }
@@ -1337,16 +1334,14 @@ async function main(): Promise<void> {
     // coverage_snapshots. Repo totals → ecosystem_daily_metrics.
     //
     // No retry here — matches the file's no-in-script-retry policy (see
-    // withRetry above): a transient Codecov failure is recovered by
-    // tomorrow's run. What WAS missing is visibility: a whole-fetch failure
-    // used to skip the block silently (ingest_runs still says "success"),
-    // and a repoTotals failure used to overwrite today's ecosystem row with
-    // explicit nulls, corrupting the coverage trend for that day instead of
-    // just leaving it stale. Both are now recorded as codecov-health metrics
-    // and repoTotals falls back to yesterday's values instead of nulling.
-    const components = await fetchCodecovComponents();
-    const repoTotals = await fetchCodecovRepoTotals();
-    if (components.length === 0) {
+    // withRetry above). A failed read is a gap: it is named in `degraded`, so
+    // the run ends `partial`, and recorded as a codecov-health metric. Unread
+    // repo totals leave the coverage columns out of today's row, which keeps
+    // what an earlier run today stored, or stays empty if none did.
+    const components = await withRetry(fetchCodecovComponents, "codecov components");
+    const repoTotals = await withRetry(fetchCodecovRepoTotals, "codecov repo totals");
+    degraded.push(...codecovGaps(components, repoTotals));
+    if (components === null) {
       console.error(
         "[codecov] ⚠ components fetch failed — no per-plugin coverage today",
       );
@@ -1364,7 +1359,7 @@ async function main(): Promise<void> {
     }
     if (repoTotals === null) {
       console.error(
-        "[codecov] ⚠ repo totals fetch failed — carrying forward yesterday's ecosystem coverage",
+        "[codecov] ⚠ repo totals fetch failed — today's coverage columns are not written",
       );
       await supabaseAdmin.from("metric_snapshots").upsert(
         {
@@ -1378,7 +1373,7 @@ async function main(): Promise<void> {
         { onConflict: "source,kind,dimension,observed_on" },
       );
     }
-    if (components.length > 0) {
+    if (components !== null && components.length > 0) {
       const coverageRows: Tables["coverage_snapshots"]["Insert"][] = [];
       for (const c of components) {
         const plugin = matchPluginByCodecovName(c.name, plugins as PluginRow[]);
@@ -1513,11 +1508,7 @@ async function main(): Promise<void> {
           total_packages: plugins?.length ?? null,
           total_plugins: plugins?.filter((p) => isPluginPackage(p.name)).length ?? null,
           ...(ruleCounts ? { total_rules: ruleCounts.totalRules } : {}),
-          test_coverage: repoTotals?.coverage ?? null,
-          total_lines: repoTotals?.lines ?? null,
-          covered_lines: repoTotals?.hits ?? null,
-          missed_lines: repoTotals?.misses ?? null,
-          partial_lines: repoTotals?.partials ?? null,
+          ...coverageColumns(repoTotals),
           ingest_run_id: runId,
         },
         { onConflict: "observed_on" },
