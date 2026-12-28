@@ -600,6 +600,11 @@ console.log("daily-ingest.check ✓ npm per-day contract holds");
   const ingest = readFileSync(join(here, "daily-ingest.ts"), "utf-8");
   assert.match(
     ingest,
+    /const unread = unreadTracked\([^;]*npm\.failed,?\s*\);/,
+    "the ingest must ask which tracked packages npm left unread",
+  );
+  assert.match(
+    ingest,
     /if \(unread\.length > 0\) \{[\s\S]{0,250}\} else if \(latestNpmDay !== null\) \{[\s\S]{0,200}daily_npm_downloads: dailySum/,
     "the daily total must be written only when no tracked package is unread",
   );
