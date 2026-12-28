@@ -32,13 +32,15 @@ const realToken = process.env.GITHUB_TOKEN;
 const realError = console.error;
 const logged: string[] = [];
 let calls = 0;
+let sent = "";
 console.error = (line: string) => void logged.push(line);
 
 async function countWith(answer: () => Response): Promise<number | null> {
   calls = 0;
   logged.length = 0;
-  globalThis.fetch = (async () => {
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
     calls++;
+    sent = `${init?.method} ${url} ${init?.body}`;
     return answer();
   }) as typeof fetch;
   return fetchGitHubReleaseCount("o", "r");
@@ -48,6 +50,8 @@ try {
   process.env.GITHUB_TOKEN = "t";
   assert.equal(await countWith(() => Response.json(body(2026))), 2026);
   assert.equal(calls, 1, "one request, however many releases");
+  assert.match(sent, /^POST https:\/\/api\.github\.com\/graphql .*releases \{ totalCount \}/);
+  assert.match(sent, /"variables":\{"owner":"o","repo":"r"\}/, "it asks about the given repo");
   assert.equal(logged.length, 0, "a good read logs no error");
 
   const failures: [string, () => Response][] = [
@@ -67,8 +71,13 @@ try {
   else process.env.GITHUB_TOKEN = realToken;
 }
 
-// Wiring: an unknown count degrades the run.
+// Wiring: an unknown count reaches the run as null, and degrades it.
 const ingest = readFileSync(new URL("./daily-ingest.ts", import.meta.url), "utf8");
+assert.match(
+  ingest,
+  /const releases = await fetchGitHubReleaseCount\([^;?|]*\);/,
+  "no fallback value may replace an unknown count",
+);
 assert.match(
   ingest,
   /if \(releases !== null\) \{[\s\S]{0,450}\} else degraded\.push\("github releases"\);/,
