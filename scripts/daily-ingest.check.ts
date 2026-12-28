@@ -26,6 +26,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { codecovGaps, coverageColumns } from "./codecov.js";
 import { collectPaginated, parseRuleCounts } from "./paginate.js";
 import {
   computeNpmDailyRows,
@@ -694,4 +695,45 @@ console.log("daily-ingest.check ✓ npm per-day contract holds");
   assert.equal(r16.d7, null, "seven missing days → d7 NULL, not 0");
   assert.equal(r16.missing_d7, 7);
   console.log("✓ npm gap days are NULL, d7/d30 sum days with data and count the missing");
+}
+
+// ── A failed Codecov read is a gap, not five empty values ────────────────────
+// The day's row was upserted with `repoTotals?.x ?? null`, so a failed read
+// erased what an earlier run that day had stored, and the run still said
+// `success`.
+{
+  assert.deepEqual(
+    coverageColumns({ coverage: 91.5, files: 9, lines: 200, hits: 183, misses: 17, partials: 0 }),
+    {
+      test_coverage: 91.5,
+      total_lines: 200,
+      covered_lines: 183,
+      missed_lines: 17,
+      partial_lines: 0,
+    },
+    "a completed read writes all five, a real 0 included",
+  );
+  // deepEqual, not a null check: a present key holding null or undefined is
+  // still a column in the upsert.
+  assert.deepEqual(coverageColumns(null), {}, "an unread total names no column");
+
+  assert.deepEqual(codecovGaps([], {}), [], "no component is an answer, not a gap");
+  assert.deepEqual(codecovGaps(null, {}), ["codecov components"]);
+  assert.deepEqual(codecovGaps([], null), ["codecov repo totals"]);
+  assert.equal(codecovGaps(null, null).length, 2, "each failed read is named");
+
+  // Wiring: the run must use both, and a thrown read must reach them as null.
+  const here = dirname(fileURLToPath(import.meta.url));
+  const ingest = readFileSync(join(here, "daily-ingest.ts"), "utf-8");
+  assert.match(ingest, /^\s*\.\.\.coverageColumns\(repoTotals\),$/m);
+  assert.match(ingest, /^\s*degraded\.push\(\.\.\.codecovGaps\(components, repoTotals\)\);$/m);
+  assert.match(ingest, /withRetry\(fetchCodecovComponents,/);
+  assert.match(ingest, /withRetry\(fetchCodecovRepoTotals,/);
+  assert.doesNotMatch(
+    ingest,
+    /^\s*(test_coverage|total_lines|covered_lines|missed_lines|partial_lines): repoTotals/m,
+    "no coverage column may be written around coverageColumns",
+  );
+
+  console.log("✓ codecov: a failed read is a gap");
 }
