@@ -30,8 +30,9 @@
 // dry run ignores the cycle and scans everything.
 //
 // Logs carry counts only (the repo is public; repo names stay in the table).
-// Any search that fails after a retry fails the run: a count missing a query
-// is an undercount, and that package's numbers are not written.
+// A search that still fails in the second pass fails the run: a count missing
+// a query is an undercount, so that package's plugin_dependents row and the
+// total are not written, and the next run of the cycle reads it again.
 
 import { supabaseAdmin } from "./_supabase-admin.js";
 import {
