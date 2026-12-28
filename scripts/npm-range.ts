@@ -58,6 +58,18 @@ export interface NpmRangeResult {
   failed: string[];
 }
 
+/**
+ * Tracked packages npm left unread. Any at all means a total summed over the
+ * tracked set would be too low, so it must not be written. A failed name we do
+ * not track (the gap reference) is not in that total and does not count.
+ */
+export function unreadTracked(
+  tracked: readonly string[],
+  failed: readonly string[],
+): string[] {
+  return tracked.filter((n) => failed.includes(n));
+}
+
 const sleep = (ms: number): Promise<void> =>
   new Promise((r) => setTimeout(r, ms));
 
