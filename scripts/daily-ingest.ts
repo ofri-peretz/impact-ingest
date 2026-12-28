@@ -16,6 +16,7 @@ import { ingestAttention } from "./devto-attention.js";
 import { ingestDevtoWarehouse } from "./devto-warehouse.js";
 import { supabaseAdmin, type Tables } from "./_supabase-admin.js";
 import { collectPaginated, parseRuleCounts } from "./paginate.js";
+import { fetchGitHubReleaseCount } from "./github-releases.js";
 import { fetchGitHubSearchCount } from "./github-search.js";
 import {
   computeNpmDailyRows,
@@ -169,31 +170,6 @@ async function ghHeaders(): Promise<Record<string, string>> {
   if (process.env.GITHUB_TOKEN)
     h.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
   return h;
-}
-
-// Cumulative release count across a repo (paginates until exhausted).
-async function fetchGitHubReleaseCount(
-  owner: string,
-  repo: string,
-): Promise<number | null> {
-  const all = await collectPaginated<unknown>(
-    async (page) => {
-      const r = await fetch(
-        `https://api.github.com/repos/${owner}/${repo}/releases?per_page=100&page=${page}`,
-        { headers: await ghHeaders() },
-      );
-      if (!r.ok) {
-        console.error(
-          `[github-releases] ${owner}/${repo} page ${page} → ${r.status}`,
-        );
-        return null;
-      }
-      const arr = (await r.json()) as unknown[];
-      return Array.isArray(arr) ? arr : null;
-    },
-    { perPage: 100, maxPages: 20 },
-  );
-  return all === null ? null : all.length;
 }
 
 // Outbound reciprocity counter.
@@ -1239,7 +1215,7 @@ async function main(): Promise<void> {
         ingest_run_id: runId,
       });
       console.log(`[github] releases_cumulative=${releases}`);
-    }
+    } else degraded.push("github releases");
 
     // Per-repo stars → metric_snapshots, one row per repo (see tracked-repos.ts
     // for why this is not the github-repo creator row).
